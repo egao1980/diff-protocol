@@ -1,7 +1,7 @@
 (defsystem "diff-protocol"
   :version "0.4.0"
   :description "CLOS diff protocol for cl-stack: diffs as values (change trees), engines per content type, apply / invert / compose / rebase / three-way"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ()
   :serial t
