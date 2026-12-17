@@ -1,0 +1,4 @@
+--- /dev/null
++++ b/../../etc/cron.d/x
+@@ -0,0 +1 @@
++evil

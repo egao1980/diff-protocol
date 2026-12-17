@@ -195,7 +195,10 @@ restarts SKIP-CHANGE, USE-VALUE, ABORT (→ (values state :aborted))."))
   (:documentation "FORMAT :SUMMARY | :SEXP. STREAM NIL → string, T → *STANDARD-OUTPUT*."))
 
 (defgeneric parse-diff (format input)
-  (:documentation "FORMAT :SEXP; INPUT a string or stream → DIFF."))
+  (:documentation "FORMAT :SEXP or :UNIFIED; INPUT a string or stream → DIFF. Malformed or
+hostile input signals DIFF-PARSE-ERROR. :SEXP reads plain data only: it interns no
+symbol outside KEYWORD and evaluates nothing. :UNIFIED refuses a path with an empty,
+. or .. component."))
 
 ;;; Engine extension API (diff-protocol#6). An engine in any repo subclasses
 ;;; DIFF-ENGINE, registers one shared instance with REGISTER-DIFF-ENGINE and

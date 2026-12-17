@@ -41,7 +41,10 @@ without one is kept as is. \"\" → NIL. #\\Return stays part of the line (CRLF 
   (coerce (split-lines string) 'simple-vector))
 
 (defun %join-lines (lines)
-  (apply #'concatenate 'string lines))
+  "LINES (a list of strings) concatenated, through a string stream (no APPLY, so no
+CALL-ARGUMENTS-LIMIT)."
+  (with-output-to-string (s)
+    (dolist (l lines) (write-string l s))))
 
 (defun %has-newline-p (line)
   (and (plusp (length line)) (char= #\Newline (char line (1- (length line))))))
@@ -49,49 +52,79 @@ without one is kept as is. \"\" → NIL. #\\Return stays part of the line (CRLF 
 ;;; Myers (minimal, O(ND)) and histogram, over index ranges of line vectors.
 ;;; Both return ascending matched pairs ((i . j) ...).
 
+(defparameter *myers-max-d* 2000
+  "Edit steps one middle-snake search may take. A range that needs more is taken as
+replaced as a whole (no matched lines), so time stays O((N+M) x this) (diff-protocol#13).")
+
 (defun %myers (av bv as ae bs be)
-  (let* ((n (- ae as))
-         (m (- be bs))
-         (max (+ n m))
-         (off (1+ max))
-         (v (make-array (+ 3 (* 2 max)) :initial-element 0))
-         (trace '()))
-    (when (or (zerop n) (zerop m))
-      (return-from %myers '()))
-    (flet ((same (x y) (string= (svref av (+ as x)) (svref bv (+ bs y))))
-           (down-p (v k d)
-             (or (= k (- d))
-                 (and (/= k d) (< (aref v (+ off k -1)) (aref v (+ off k 1)))))))
-      (loop for d from 0 to max
-            do (push (copy-seq v) trace)
-               (loop for k from (- d) to d by 2
-                     do (let* ((x (if (down-p v k d)
-                                      (aref v (+ off k 1))
-                                      (1+ (aref v (+ off k -1)))))
-                               (y (- x k)))
-                          (loop while (and (< x n) (< y m) (same x y))
-                                do (incf x) (incf y))
-                          (setf (aref v (+ off k)) x)
-                          (when (and (>= x n) (>= y m))
-                            ;; Backtrack through the snapshots (each taken before step D).
-                            (let ((pairs '())
-                                  (x n)
-                                  (y m))
-                              (loop for dd from d downto 1
-                                    for snap in trace
-                                    do (let* ((k (- x y))
-                                              (pk (if (down-p snap k dd) (1+ k) (1- k)))
-                                              (px (aref snap (+ off pk)))
-                                              (py (- px pk)))
-                                         (loop while (and (> x px) (> y py)
-                                                          (> x (if (= pk (1+ k)) px (1+ px))))
-                                               do (decf x) (decf y)
-                                                  (push (cons (+ as x) (+ bs y)) pairs))
-                                         (setf x px y py)))
-                              (loop while (and (> x 0) (> y 0))
-                                    do (decf x) (decf y)
-                                       (push (cons (+ as x) (+ bs y)) pairs))
-                              (return-from %myers pairs)))))))))
+  "Matched index pairs ((i . j) ...), ascending, of a minimal edit script between
+AV[AS,AE) and BV[BS,BE): Myers' linear-space divide and conquer (common prefix and
+suffix trimmed, then the middle snake splits the rest). O(N+M) space. A range whose
+middle snake lies past *MYERS-MAX-D* steps is left unmatched (not minimal then)."
+  (let* ((top (min *myers-max-d* (1+ (floor (+ (- ae as) (- be bs) 1) 2))))
+         (off (1+ top))
+         (vf (make-array (+ 3 (* 2 off)) :element-type 'fixnum :initial-element -1))
+         (vb (make-array (+ 3 (* 2 off)) :element-type 'fixnum :initial-element -1))
+         (out '()))
+    (labels ((same (x y) (string= (svref av x) (svref bv y)))
+             (split-point (x0 x1 y0 y1)
+               ;; -> (values x y), the start of a snake on an optimal path, or NIL past TOP steps.
+               (let* ((n (- x1 x0))
+                      (m (- y1 y0))
+                      (dmax (min top (1+ (floor (+ n m 1) 2))))
+                      (delta (- n m))
+                      (odd (oddp delta)))
+                 (setf (aref vf (+ off 1)) 0
+                       (aref vb (+ off 1)) 0)
+                 (dotimes (d dmax)
+                   (loop for k from d downto (- d) by 2
+                         do (let* ((i (+ off k))
+                                   (x (if (or (= k (- d))
+                                              (and (/= k d) (< (aref vf (1- i)) (aref vf (1+ i)))))
+                                          (aref vf (1+ i))
+                                          (1+ (aref vf (1- i)))))
+                                   (y (- x k))
+                                   (sx x)
+                                   (sy y))
+                              (loop while (and (< x n) (< -1 y m) (same (+ x0 x) (+ y0 y)))
+                                    do (incf x) (incf y))
+                              (setf (aref vf i) x)
+                              (when (and odd (<= (abs (- k delta)) (1- d))
+                                         (>= (+ x (aref vb (+ off (- delta k)))) n))
+                                (return-from split-point (values (+ x0 sx) (+ y0 sy))))))
+                   (loop for k from d downto (- d) by 2
+                         do (let* ((i (+ off k))
+                                   (x (if (or (= k (- d))
+                                              (and (/= k d) (< (aref vb (1- i)) (aref vb (1+ i)))))
+                                          (aref vb (1+ i))
+                                          (1+ (aref vb (1- i)))))
+                                   (y (- x k)))
+                              (loop while (and (< x n) (< -1 y m)
+                                               (same (+ x0 (- n x 1)) (+ y0 (- m y 1))))
+                                    do (incf x) (incf y))
+                              (setf (aref vb i) x)
+                              (when (and (not odd) (<= (abs (- k delta)) d)
+                                         (>= (+ x (aref vf (+ off (- delta k)))) n))
+                                (return-from split-point (values (+ x0 (- n x)) (+ y0 (- m y))))))))
+                 nil))
+             (solve (x0 x1 y0 y1)
+               (loop while (and (< x0 x1) (< y0 y1) (same x0 y0))
+                     do (push (cons x0 y0) out) (incf x0) (incf y0))
+               (let ((suffix '()))
+                 (loop while (and (< x0 x1) (< y0 y1) (same (1- x1) (1- y1)))
+                       do (decf x1) (decf y1) (push (cons x1 y1) suffix))
+                 (when (and (< x0 x1) (< y0 y1))
+                   (multiple-value-bind (sx sy) (split-point x0 x1 y0 y1)
+                     ;; No split, or one that does not shrink the problem: replaced.
+                     (when (and sx
+                                (<= x0 sx x1) (<= y0 sy y1)
+                                (not (and (= sx x0) (= sy y0)))
+                                (not (and (= sx x1) (= sy y1))))
+                       (solve x0 sx y0 sy)
+                       (solve sx x1 sy y1))))
+                 (dolist (p suffix) (push p out)))))
+      (solve as ae bs be)
+      (nreverse out))))
 
 (defun %histogram (av bv as ae bs be)
   "git's histogram: anchor on the lowest-occurrence common line, extend the match both
@@ -226,36 +259,93 @@ widening is the same on both sides."
   (declare (ignore state))
   (error 'unsupported-content :engine e :content c :change c :diff d))
 
-(defmethod apply-change ((e text-diff-engine) state (c change) d)
-  (unless (stringp state)
-    (error 'unsupported-content :engine e :content state :change c :diff d))
+(defstruct (%text-work (:constructor %make-text-work (lines limit tail)))
+  "APPLY-DIFF's working state for a text (diff-protocol#14): LINES[0,LIMIT) as in the
+text, then TAIL, the lines already placed. A change below LIMIT costs O(its size), so a
+diff in descending order (as COMPUTE-DIFF makes them) applies in linear time."
+  (lines #() :type simple-vector)
+  (limit 0 :type fixnum)
+  (tail '() :type list))
+
+(defun %text-work (string)
+  (let ((lines (coerce (split-lines string) 'simple-vector)))
+    (%make-text-work lines (length lines) '())))
+
+(defun %work-lines (w)
+  "All lines of W, a fresh list."
+  (let ((lines (%text-work-lines w)))
+    (append (loop for i below (%text-work-limit w) collect (svref lines i))
+            (%text-work-tail w))))
+
+(defun %work-string (w)
+  (let ((lines (%text-work-lines w)))
+    (with-output-to-string (s)
+      (dotimes (i (%text-work-limit w)) (write-string (svref lines i) s))
+      (dolist (l (%text-work-tail w)) (write-string l s)))))
+
+(defun %work-from-lines (lines)
+  (let ((v (coerce lines 'simple-vector)))
+    (%make-text-work v (length v) '())))
+
+(defun %work-apply (e w c d)
+  "W after leaf change C: a new %TEXT-WORK (W is not changed)."
+  (declare (ignore e))
   (if (null (change-path c))
-      (if (string= state (change-before c))
-          (change-after c)
-          (error 'apply-conflict :reason :before-mismatch :actual state :change c :diff d))
-      (let* ((lines (split-lines state))
-             (p (first (change-path c)))
+      (let ((s (%work-string w)))
+        (if (string= s (change-before c))
+            (%text-work (change-after c))
+            (error 'apply-conflict :reason :before-mismatch :actual s :change c :diff d)))
+      (let* ((p (first (change-path c)))
              (before (change-before c))
-             (end (+ p (length before))))
-        (unless (and (integerp p) (<= 0 p) (<= end (length lines)))
+             (end (and (integerp p) (+ p (length before)))))
+        (unless (and (integerp p) (<= 0 p))
           (error 'apply-conflict :reason :missing :actual nil :change c :diff d))
-        (let ((found (subseq lines p end)))
-          (unless (every #'string= found before)
-            (error 'apply-conflict :reason :before-mismatch :actual found :change c :diff d))
-          (%join-lines (append (subseq lines 0 p) (change-after c) (nthcdr end lines)))))))
+        (when (> end (%text-work-limit w))
+          ;; Reaches lines already placed (a change out of descending order): start over
+          ;; from the whole text.
+          (setf w (%work-from-lines (%work-lines w))))
+        (let ((lines (%text-work-lines w))
+              (limit (%text-work-limit w)))
+          (unless (<= end limit)
+            (error 'apply-conflict :reason :missing :actual nil :change c :diff d))
+          (unless (loop for i from p for b in before always (string= (svref lines i) b))
+            (error 'apply-conflict :reason :before-mismatch
+                                   :actual (loop for i from p below end collect (svref lines i))
+                                   :change c :diff d))
+          (let ((tail (%text-work-tail w)))
+            (loop for i from (1- limit) downto end do (push (svref lines i) tail))
+            (%make-text-work lines p (append (change-after c) tail)))))))
+
+(defmethod apply-change ((e text-diff-engine) state (c change) d)
+  (typecase state
+    (%text-work (%work-apply e state c d))
+    (string (%work-string (%work-apply e (%text-work state) c d)))
+    (t (error 'unsupported-content :engine e :content state :change c :diff d))))
 
 (defmethod put-value ((e text-diff-engine) state (c change) value d)
-  (unless (stringp state)
+  (unless (or (stringp state) (%text-work-p state))
     (error 'unsupported-content :engine e :content state :change c :diff d))
-  (let ((value-string (if (stringp value) value (%join-lines value))))
-    (if (null (change-path c))
-        value-string
-        (let* ((lines (split-lines state))
-               (n (length lines))
-               (p (min n (max 0 (first (change-path c)))))
-               (end (min n (+ p (length (change-before c))))))
-          (%join-lines (append (subseq lines 0 p) (split-lines value-string)
-                               (nthcdr end lines)))))))
+  (let* ((value-string (if (stringp value) value (%join-lines value)))
+         (new (if (null (change-path c))
+                  (split-lines value-string)
+                  (let* ((lines (if (stringp state) (split-lines state) (%work-lines state)))
+                         (n (length lines))
+                         (p (min n (max 0 (first (change-path c)))))
+                         (end (min n (+ p (length (change-before c))))))
+                    (append (subseq lines 0 p) (split-lines value-string)
+                            (nthcdr end lines))))))
+    (if (stringp state)
+        (%join-lines new)
+        (%work-from-lines new))))
+
+(defmethod %apply-end ((e text-diff-engine) state)
+  (if (%text-work-p state) (%work-string state) state))
+
+(defmethod %apply-begin ((e text-diff-engine) state)
+  ;; Only for this class: a subclass with its own APPLY-CHANGE keeps plain strings.
+  (if (and (stringp state) (eq (class-of e) (find-class 'text-diff-engine)))
+      (%text-work state)
+      state))
 
 ;;; diff3
 

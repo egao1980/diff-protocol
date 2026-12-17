@@ -1,0 +1,12 @@
+case	git	patch
+plus-dotdot	refuse	accept
+plus-empty	refuse	accept
+minus-dotdot	refuse	refuse
+git-dotdot	refuse	refuse
+rename-to-dotdot	refuse	refuse
+rename-from-dotdot	refuse	refuse
+quoted-dotdot	refuse	accept
+dotted-names	accept	accept
+empty-context-line	accept	accept
+bare-hunk-then-section	refuse	refuse
+rename-plain	accept	refuse

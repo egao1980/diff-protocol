@@ -31,6 +31,10 @@
 
 (defun q (x) (list 'quote x))
 
+(defun evaluated (rows)
+  "ROWS of forms → rows of their values. Rove (≥ 0.12) binds :ROWS values as data, not forms."
+  (mapcar (lambda (row) (mapcar #'eval row)) rows))
+
 (defun st= (a b) (d:state-equal *engine* a b))
 
 (defun diff-of (a b &optional (level :changes))
@@ -48,9 +52,10 @@
 
 (defun pair-level-rows ()
   "Rows (a b level) as forms, one per corpus pair and level."
-  (loop for (x y) in *pairs*
-        nconc (loop for level in *levels*
-                    collect (list (q (state x)) (q (state y)) level))))
+  (evaluated
+   (loop for (x y) in *pairs*
+           nconc (loop for level in *levels*
+                       collect (list (q (state x)) (q (state y)) level)))))
 
 (defun pair-level-ids ()
   (loop for (x y) in *pairs*
@@ -58,15 +63,16 @@
                     collect (format nil "~(~A>~A@~A~)" x y level))))
 
 (defun state-level-rows ()
-  (loop for (nil s) in *states*
-        nconc (loop for level in *levels* collect (list (q s) level))))
+  (evaluated
+   (loop for (nil s) in *states*
+           nconc (loop for level in *levels* collect (list (q s) level)))))
 
 (defun state-level-ids ()
   (loop for (name) in *states*
         nconc (loop for level in *levels* collect (format nil "~(~A@~A~)" name level))))
 
 (defun triple-rows ()
-  (loop for (x y z) in *triples* collect (list (q (state x)) (q (state y)) (q (state z)))))
+  (evaluated (loop for (x y z) in *triples* collect (list (q (state x)) (q (state y)) (q (state z))))))
 
 (defun triple-ids ()
   (loop for (x y z) in *triples* collect (format nil "~(~A>~A>~A~)" x y z)))

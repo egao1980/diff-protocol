@@ -34,8 +34,9 @@
          (nl "1" "2" "3" "4" "W" "6" "Z") (list (list (text-fp 1 2))))))
 
 (defun diff3-rows ()
-  (loop for (nil base ours theirs merged conflicts) in *diff3-cases*
-        collect (list base ours theirs merged (q conflicts))))
+  (evaluated
+   (loop for (nil base ours theirs merged conflicts) in *diff3-cases*
+           collect (list base ours theirs merged (q conflicts)))))
 
 (defun diff3-ids () (mapcar #'first *diff3-cases*))
 

@@ -129,13 +129,14 @@ and all-different pairs (every ordered pair is used), blank lines and repeated l
 
 (defun text-pair-rows (&key (engines *text-engines*) (levels *levels*))
   "Rows (engine a b level) over all ordered corpus pairs and the random pairs."
-  (loop for engine in engines
-        nconc (loop for level in levels
-                    nconc (loop for (nil a) in *texts*
-                                nconc (loop for (nil b) in *texts*
-                                            collect (list engine a b level)))
-                    nconc (loop for (a b) in *random-text-pairs*
-                                collect (list engine a b level)))))
+  (evaluated
+   (loop for engine in engines
+           nconc (loop for level in levels
+                       nconc (loop for (nil a) in *texts*
+                                   nconc (loop for (nil b) in *texts*
+                                               collect (list engine a b level)))
+                       nconc (loop for (a b) in *random-text-pairs*
+                                   collect (list engine a b level))))))
 
 (defun text-pair-ids (&key (engines *text-engines*) (levels *levels*))
   (loop for engine in engines
@@ -149,12 +150,13 @@ and all-different pairs (every ordered pair is used), blank lines and repeated l
 
 (defun text-triple-rows (&key (engines *text-engines*))
   "Rows (engine a b c): corpus triples plus the random triples."
-  (loop for engine in engines
-        nconc (loop for (x y z) in '((:abc :abcd-mod :xyz) (:empty :abc :abc-no-eol)
-                                     (:abc-crlf :mixed-eol :abc) (:repeats :blank :code)
-                                     (:one :one-no-eol :empty))
-                    collect (list engine (text x) (text y) (text z)))
-        nconc (loop for triple in *random-text-triples* collect (cons engine triple))))
+  (evaluated
+   (loop for engine in engines
+           nconc (loop for (x y z) in '((:abc :abcd-mod :xyz) (:empty :abc :abc-no-eol)
+                                        (:abc-crlf :mixed-eol :abc) (:repeats :blank :code)
+                                        (:one :one-no-eol :empty))
+                       collect (list engine (text x) (text y) (text z)))
+           nconc (loop for triple in *random-text-triples* collect (cons engine triple)))))
 
 (defun text-triple-ids (&key (engines *text-engines*))
   (loop for engine in engines
@@ -253,11 +255,12 @@ contents from *TREE-CONTENTS* (duplicates on purpose, so renames occur)."
     (:typed-edit :typed) (:nested :dir-to-file) (:dir-to-file :nested) (:crlf :one) (:typed :nested)))
 
 (defun tree-pair-rows ()
-  (loop for level in *levels*
-        nconc (loop for (x y) in *tree-pairs*
-                    collect (list (tree-form (tree-entries-of x)) (tree-form (tree-entries-of y)) level))
-        nconc (loop for (ea eb) in *random-tree-pairs*
-                    collect (list (tree-form ea) (tree-form eb) level))))
+  (evaluated
+   (loop for level in *levels*
+           nconc (loop for (x y) in *tree-pairs*
+                       collect (list (tree-form (tree-entries-of x)) (tree-form (tree-entries-of y)) level))
+           nconc (loop for (ea eb) in *random-tree-pairs*
+                       collect (list (tree-form ea) (tree-form eb) level)))))
 
 (defun tree-pair-ids ()
   (loop for level in *levels*
@@ -295,8 +298,9 @@ contents from *TREE-CONTENTS* (duplicates on purpose, so renames occur)."
                       (list base (edit) (edit)))))))
 
 (defun tree-triple-rows ()
-  (loop for (b o th) in *random-tree-triples*
-        collect (list (tree-form b) (tree-form o) (tree-form th))))
+  (evaluated
+   (loop for (b o th) in *random-tree-triples*
+           collect (list (tree-form b) (tree-form o) (tree-form th)))))
 
 (defun tree-triple-ids ()
   (loop for i from 0 below (length *random-tree-triples*) collect (format nil "random-~D" i)))

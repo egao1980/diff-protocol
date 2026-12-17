@@ -100,4 +100,4 @@
     (ok (equal '("table:widgets") (d:change-footprint c)))))
 
 (deftest parse-sexp-no-read-eval
-  (ok (signals (d:parse-diff :sexp "#.(error \"read-eval must be off\")") 'reader-error)))
+  (ok (signals (d:parse-diff :sexp "#.(error \"read-eval must be off\")") 'd:diff-parse-error)))
