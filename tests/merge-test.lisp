@@ -24,8 +24,9 @@
      (:cfg (:x 1 :y 2)) (("sexp:/cfg" "sexp:/cfg/x") ("sexp:/cfg" "sexp:/cfg/y")))))
 
 (defun merge-rows ()
-  (loop for (nil base ours theirs merged conflicts) in *merge-cases*
-        collect (list (q base) (q ours) (q theirs) (q merged) (q conflicts))))
+  (evaluated
+   (loop for (nil base ours theirs merged conflicts) in *merge-cases*
+           collect (list (q base) (q ours) (q theirs) (q merged) (q conflicts)))))
 
 (defun merge-ids () (mapcar #'first *merge-cases*))
 

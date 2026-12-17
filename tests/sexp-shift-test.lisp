@@ -26,8 +26,9 @@
      ("a") ())))
 
 (defun shift-rows ()
-  (loop for (nil base ours theirs merged conflicts) in *shift-cases*
-        collect (list (q base) (q ours) (q theirs) (q merged) (q conflicts))))
+  (evaluated
+   (loop for (nil base ours theirs merged conflicts) in *shift-cases*
+           collect (list (q base) (q ours) (q theirs) (q merged) (q conflicts)))))
 
 (defun shift-ids () (mapcar #'first *shift-cases*))
 

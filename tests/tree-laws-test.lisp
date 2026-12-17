@@ -79,8 +79,9 @@
      (("l" ,(octets 1))) (("tree:/l")))))
 
 (defun tree-merge-rows ()
-  (loop for (nil base ours theirs merged conflicts) in *tree-merge-cases*
-        collect (list (tree-form base) (tree-form ours) (tree-form theirs) (tree-form merged) (q conflicts))))
+  (evaluated
+   (loop for (nil base ours theirs merged conflicts) in *tree-merge-cases*
+           collect (list (tree-form base) (tree-form ours) (tree-form theirs) (tree-form merged) (q conflicts)))))
 
 (defun tree-merge-ids () (mapcar #'first *tree-merge-cases*))
 
