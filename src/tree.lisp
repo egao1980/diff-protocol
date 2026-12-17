@@ -7,7 +7,10 @@
 ;;; Empty subdirectories are not represented. A file mode NIL reads as #o100644.
 
 (defun %tree-name-p (x)
-  (and (stringp x) (plusp (length x)) (not (find #\/ x))))
+  "A name that stays inside its directory: non-empty, not . or .., no #\\/ and no NUL
+(diff-protocol#12)."
+  (and (stringp x) (plusp (length x)) (not (find #\/ x)) (not (find (code-char 0) x))
+       (string/= x ".") (string/= x "..")))
 
 (deftype %tree-name () '(satisfies %tree-name-p))
 
@@ -38,9 +41,9 @@
 
 (defun make-tree (&rest names-and-nodes)
   "→ directory node from alternating NAME NODE arguments. NAME: non-empty string
-without #\\/ (else TYPE-ERROR); NODE: a directory or file node (else TYPE-ERROR);
-duplicate names → ERROR. Entries are sorted STRING<; empty subdirectories are dropped.
-(make-tree) is the empty tree."
+without #\\/ or NUL, not . or .. (else TYPE-ERROR); NODE: a directory or file node (else
+TYPE-ERROR); duplicate names → ERROR. Entries are sorted STRING<; empty subdirectories
+are dropped. (make-tree) is the empty tree."
   (unless (evenp (length names-and-nodes))
     (error "MAKE-TREE: names and nodes must alternate, got ~S" names-and-nodes))
   (let ((entries '()))
@@ -114,12 +117,24 @@ duplicate names → ERROR. Entries are sorted STRING<; empty subdirectories are 
                   (list (cons names node))
                   (%tree-files node names))))
 
+(defun %check-tree-node (node)
+  "NODE, after checking that every name in it is a %TREE-NAME (TYPE-ERROR otherwise)."
+  (when (tree-dir-p node)
+    (loop for (name child) in (rest node)
+          do (unless (%tree-name-p name)
+               (error 'type-error :datum name :expected-type '%tree-name))
+             (%check-tree-node child)))
+  node)
+
 (defun %tree-put (dir names node fail)
   "→ new directory with NODE at NAMES; missing directories are created. A file in the
-way of a parent calls FAIL with that file."
+way of a parent calls FAIL with that file. A name in NAMES or in NODE that is not a
+%TREE-NAME (empty, . or ..) is a TYPE-ERROR."
   (let* ((name (first names))
          (entry (assoc name (rest dir) :test #'equal))
          (others (remove entry (rest dir))))
+    (unless (%tree-name-p name)
+      (error 'type-error :datum name :expected-type '%tree-name))
     (%make-dir
      (cons (list name
                  (if (rest names)
@@ -127,7 +142,7 @@ way of a parent calls FAIL with that file."
                        (cond ((null entry) (%tree-put '(:dir) (rest names) node fail))
                              ((tree-file-p child) (funcall fail child))
                              (t (%tree-put child (rest names) node fail))))
-                     node))
+                     (%check-tree-node node)))
            others))))
 
 (defun %tree-delete (dir names)

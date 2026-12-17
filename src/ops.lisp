@@ -9,12 +9,21 @@
 
 ;;; Apply
 
+(defgeneric %apply-begin (engine state)
+  (:documentation "APPLY-DIFF's working form of STATE for ENGINE (default: STATE). The
+text engine splits a string into lines once here (diff-protocol#14).")
+  (:method (engine state) (declare (ignore engine)) state))
+
+(defgeneric %apply-end (engine state)
+  (:documentation "The state APPLY-DIFF returns for working form STATE (default: STATE).")
+  (:method (engine state) (declare (ignore engine)) state))
+
 (defmethod apply-diff (state (d diff))
   (let ((e (%default-engine d)))
     (restart-case
-        (let ((current state)
+        (let ((current (%apply-begin e state))
               (skipped '()))
-          (dolist (c (%leaves (diff-changes d)) (values current (nreverse skipped)))
+          (dolist (c (%leaves (diff-changes d)) (values (%apply-end e current) (nreverse skipped)))
             ;; One RESTART-CASE per attempt: when a USE-VALUE cannot be placed, its
             ;; APPLY-CONFLICT is signalled with SKIP-CHANGE / USE-VALUE / ABORT again
             ;; (diff-protocol#2). The restarts cover any condition the engine signals
@@ -22,7 +31,7 @@
             (let ((attempt (lambda () (apply-change e current c d))))
               (loop
                 (restart-case (progn (setf current (funcall attempt))
-                                     (return))
+                                (return))
                   (skip-change ()
                     :report "Leave this location as it is and continue."
                     (push c skipped)

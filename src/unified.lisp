@@ -428,7 +428,11 @@ RENDER-UNIFIED-CONTENT, or NIL when no leaf engine applies."
              (num ()
                (let ((start pos))
                  (loop while (and (< pos len) (digit-char-p (char l pos))) do (incf pos))
-                 (if (= start pos) (fail) (parse-integer l :start start :end pos))))
+                 ;; A count past 18 digits is no real hunk: refuse it before PARSE-INTEGER
+                 ;; builds a bignum from hostile input.
+                 (if (or (= start pos) (> (- pos start) 18))
+                     (fail)
+                     (parse-integer l :start start :end pos))))
              (range ()
                (let ((a (num)))
                  (if (and (< pos len) (char= #\, (char l pos)))
@@ -462,6 +466,14 @@ while the header's counts are unfinished."
                      (case c
                        (#\Space (unless (and (plusp oc) (plusp nc)) (%parse-error (1+ k) l))
                         (push content old) (push content new)
+                        (decf oc) (decf nc) (setf last :both))
+                       ((#\Newline #\Return)
+                        ;; An empty line: a context line whose space a mailer or editor stripped. GNU patch
+                        ;; and git apply read it as an empty context line (diff-protocol#14).
+                        (unless (and (plusp oc) (plusp nc)
+                                     (every (lambda (ch) (member ch '(#\Newline #\Return))) l))
+                          (%parse-error (1+ k) l))
+                        (push l old) (push l new)
                         (decf oc) (decf nc) (setf last :both))
                        (#\- (unless (plusp oc) (%parse-error (1+ k) l))
                         (push content old) (decf oc) (setf last :old))
@@ -503,6 +515,11 @@ stripped (like patch -p1). :MALFORMED for a bad quoted path."
         collect (subseq string start pos)
         while pos
         do (setf start (1+ pos))))
+
+(defun %safe-path-p (path)
+  "PATH, a /-separated relative path, names nothing outside the root it is applied to:
+every component is a %TREE-NAME (non-empty, not . or .., no NUL) (diff-protocol#12)."
+  (every #'%tree-name-p (%split-names path)))
 
 (defun %octal (string)
   (parse-integer string :radix 8 :junk-allowed t))
@@ -589,10 +606,18 @@ REST is not of that form; :MALFORMED for a bad quoted path."
                (values (strip (subseq rest 0 (1- pos)) "a/") (strip b "b/"))
                :malformed))))
       (t
-       (let ((pos (search " b/" rest :from-end t)))
-         (if (and pos (%prefix-p "a/" rest))
-             (values (subseq rest 2 pos) (subseq rest (+ pos 3)))
-             (values nil nil)))))))
+       ;; Git writes "a/X b/X" for one name; split there first, so a name holding " b/"
+       ;; reads back (diff-protocol#14). Otherwise at the last " b/".
+       (let* ((len (length rest))
+              (h (and (%prefix-p "a/" rest) (>= len 5) (evenp (- len 5)) (/ (- len 5) 2))))
+         (if (and h
+                  (string= rest " b/" :start1 (+ 2 h) :end1 (+ 5 h))
+                  (string= rest rest :start1 2 :end1 (+ 2 h) :start2 (+ 5 h)))
+             (values (subseq rest 2 (+ 2 h)) (subseq rest (+ 5 h)))
+             (let ((pos (search " b/" rest :from-end t)))
+               (if (and pos (%prefix-p "a/" rest))
+                   (values (subseq rest 2 pos) (subseq rest (+ pos 3)))
+                   (values nil nil)))))))))
 
 (defun %read-stream-string (stream)
   (with-output-to-string (out)
@@ -608,10 +633,16 @@ REST is not of that form; :MALFORMED for a bad quoted path."
          (i 0)
          (sections '())
          (current nil)
-         (bare '()))
+         (bare '())
+         (bare-line nil))
     (flet ((open-section ()
              (setf current (%make-psection))
-             (push current sections)))
+             (push current sections))
+           (safe (path line text)
+             ;; diff-protocol#12: no empty, . or .. component in any header path.
+             (when (and (stringp path) (not (%safe-path-p path)))
+               (%parse-error line text))
+             path))
       (loop while (< i n)
             do (let ((l (%chomp (svref lines i))))
                  (cond
@@ -619,7 +650,8 @@ REST is not of that form; :MALFORMED for a bad quoted path."
                     (open-section)
                     (multiple-value-bind (a b) (%git-header-paths (subseq l 11))
                       (when (eq a :malformed) (%parse-error (1+ i) l))
-                      (setf (%psection-git-old current) a (%psection-git-new current) b))
+                      (setf (%psection-git-old current) (safe a (1+ i) l)
+                            (%psection-git-new current) (safe b (1+ i) l)))
                     (incf i))
                    ((and (%prefix-p "--- " l) (< (1+ i) n)
                          (%prefix-p "+++ " (svref lines (1+ i))))
@@ -630,16 +662,16 @@ REST is not of that form; :MALFORMED for a bad quoted path."
                       (when (eq old :malformed) (%parse-error (1+ i) l))
                       (let ((new (%strip-path (subseq plus 4))))
                         (when (eq new :malformed) (%parse-error (+ 2 i) plus))
-                        (setf (%psection-old-path current) old
-                              (%psection-new-path current) new
+                        (setf (%psection-old-path current) (safe old (1+ i) l)
+                              (%psection-new-path current) (safe new (+ 2 i) plus)
                               (%psection-saw-minus current) t
                               (%psection-saw-plus current) t)))
                     (incf i 2))
                    ((%prefix-p "@@" l)
                     (multiple-value-bind (hunk next) (%parse-hunk lines i)
-                      (if current
-                          (push hunk (%psection-hunks current))
-                          (push hunk bare))
+                      (cond (current (push hunk (%psection-hunks current)))
+                            (t (unless bare-line (setf bare-line (1+ i)))
+                               (push hunk bare)))
                       (setf i next)))
                    (t
                     (when current
@@ -647,7 +679,7 @@ REST is not of that form; :MALFORMED for a bad quoted path."
                              (path-after (prefix)
                                (let ((p (%maybe-unquote (subseq l (length prefix)))))
                                  (when (eq p :malformed) (%parse-error (1+ i) l))
-                                 p)))
+                                 (safe p (1+ i) l))))
                         (cond ((%prefix-p "rename from " l)
                                (setf (%psection-rename-from current) (path-after "rename from ")))
                               ((%prefix-p "rename to " l)
@@ -668,7 +700,12 @@ REST is not of that form; :MALFORMED for a bad quoted path."
                               ((%prefix-p "Binary files " l)
                                (setf (%psection-binary current) l)))))
                     (incf i))))))
-    (if sections
-        (make-diff (%canonical-sort (mapcan #'%section-changes (reverse sections)))
-                   :engine (find-diff-engine :tree) :level :changes)
-        (make-diff bare :engine (find-diff-engine :text) :level :changes))))
+    (cond
+      ((and sections bare)
+       ;; A hunk before the first file section has no file (diff-protocol#14).
+       (%parse-error bare-line (%chomp (svref lines (1- bare-line)))))
+      (sections
+       (make-diff (%canonical-sort (mapcan #'%section-changes (reverse sections)))
+                  :engine (find-diff-engine :tree) :level :changes))
+      (t
+       (make-diff bare :engine (find-diff-engine :text) :level :changes)))))

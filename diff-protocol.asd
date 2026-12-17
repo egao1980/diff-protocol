@@ -1,5 +1,5 @@
 (defsystem "diff-protocol"
-  :version "0.4.0"
+  :version "0.5.0"
   :description "CLOS diff protocol for cl-stack: diffs as values (change trees), engines per content type, apply / invert / compose / rebase / three-way"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -43,7 +43,9 @@
                (:file "git-unified-test")
                (:file "git-quoted-test")
                ;; 0.3: engine extension API (#6, #7)
-               (:file "extension-test"))
+               (:file "extension-test")
+               ;; 0.5: 2026-12-17 review fixes (#11-#14)
+               (:file "review-fixes-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
