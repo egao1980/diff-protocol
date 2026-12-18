@@ -4,7 +4,9 @@ Diffs as values for [cl-stack](https://github.com/egao1980/cl-stack) (`stack-dif
 
 Brief: [`cl-stack/docs/capabilities/diff.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/diff.md). Plan: Track R, milestone R0.
 
-Version **0.5.1** indexes rare lines for histogram diffs and falls back to linear-space Myers after 32 nested splits.
+Version **0.5.2** applies consecutive hunks for one file in a tree patch with a single split and join. Each hunk retains its own `skip-change`, `use-value` and `abort` restarts.
+
+Version 0.5.1 indexes rare lines for histogram diffs and falls back to linear-space Myers after 32 nested splits.
 
 Version 0.5.0 hardens parsing (2026-12-17 review): `parse-diff :sexp` reads plain data only (no interning outside `KEYWORD`, no `#` syntax but `#\x` / `#:x`, every failure a `diff-parse-error`, unknown `:engine` refused, #11); `:unified` refuses header paths with empty, `.` or `..` components and trees refuse such names (#12); Myers runs in linear space with a cost bound (#13); text `apply-diff` is linear in the hunks, the parser reads empty context lines, `a/X b/X` headers whose name holds ` b/`, and refuses a bare hunk before file sections (#14). 0.4.0 exports `make-conflict` for engines (#9); 0.3.0 exports the engine extension API (below, #6) and renders non-text tree files through their engine's unified form (#7); 0.2.1 adds C-quoted paths (`"a\tb"`, `\ooo` octets) and `copy from` / `copy to` sections to `:unified` (#4). R0: diff values (lazy content, footprints, levels), the sexp/plist engine, apply / invert / compose / rebase / three-way merge with restarts, `render-diff` / `parse-diff` for `:summary` and `:sexp`. R1: the `:text` engine (Myers, or git-style histogram; hunks with `text:/s-e` footprints; diff3 merge and `merge-texts` conflict markers), plain-data trees and the `:tree` engine (rename detection, per-leaf engine dispatch, mode changes), `:unified` render and a parser for `git diff` / `diff -u` output, and list-index rebasing in sexp merges (#2). Lisp-form, JSON and schema engines are later milestones.
 
