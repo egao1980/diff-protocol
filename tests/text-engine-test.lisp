@@ -135,6 +135,20 @@ footprint \"text:/P-(P+|before|)\"."
                (shapes (tdiff a b :engine *histogram*))))
     (ok (tx= b (d:apply-diff a (tdiff a b :engine *histogram*))))))
 
+(deftest histogram-large-permutation
+  ;; 7919 is coprime to 20000, so every line occurs exactly once on each side.
+  (flet ((lines (step)
+           (with-output-to-string (out)
+             (dotimes (i 20000)
+               (format out "~D~%" (mod (* step i) 20000))))))
+    (let* ((a (lines 1))
+           (b (lines 7919))
+           (start (get-internal-real-time))
+           (diff (tdiff a b :engine *histogram*))
+           (seconds (/ (- (get-internal-real-time) start) internal-time-units-per-second)))
+      (ok (< seconds 5) (format nil "20,000 lines in ~,3F seconds" seconds))
+      (ok (tx= b (d:apply-diff a diff))))))
+
 (deftest text-levels
   (let ((a (nl "a" "b" "c" "d" "e"))
         (b (nl "A" "b" "c" "d" "E")))
