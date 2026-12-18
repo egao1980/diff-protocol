@@ -126,45 +126,60 @@ middle snake lies past *MYERS-MAX-D* steps is left unmatched (not minimal then).
       (solve as ae bs be)
       (nreverse out))))
 
-(defun %histogram (av bv as ae bs be)
-  "git's histogram: anchor on the lowest-occurrence common line, extend the match both
-ways, recurse on both sides; Myers where no line is unique enough."
-  (when (or (= as ae) (= bs be))
-    (return-from %histogram '()))
-  (let ((counts (make-hash-table :test #'equal))
-        (best nil))                     ; (rc len i0 j0)
-    (loop for i from as below ae do (incf (gethash (svref av i) counts 0)))
-    (loop for j from bs below be
-          for c = (gethash (svref bv j) counts)
-          when (and c (<= c 64))
-            do (loop for i from as below ae
-                     when (string= (svref av i) (svref bv j))
-                       do (let ((i0 i) (j0 j) (i1 (1+ i)) (j1 (1+ j)))
-                            (loop while (and (> i0 as) (> j0 bs)
-                                             (string= (svref av (1- i0)) (svref bv (1- j0))))
-                                  do (decf i0) (decf j0))
-                            (loop while (and (< i1 ae) (< j1 be)
-                                             (string= (svref av i1) (svref bv j1)))
-                                  do (incf i1) (incf j1))
-                            (let ((rc (loop for k from i0 below i1
-                                            minimize (gethash (svref av k) counts)))
-                                  (len (- i1 i0)))
-                              (when (or (null best)
-                                        (< rc (first best))
-                                        (and (= rc (first best))
-                                             (or (> len (second best))
-                                                 (and (= len (second best))
-                                                      (or (< j0 (fourth best))
-                                                          (and (= j0 (fourth best))
-                                                               (< i0 (third best))))))))
-                                (setf best (list rc len i0 j0)))))))
-    (if (null best)
-        (%myers av bv as ae bs be)
-        (destructuring-bind (rc len i0 j0) best
-          (declare (ignore rc))
-          (append (%histogram av bv as i0 bs j0)
-                  (loop for k from 0 below len collect (cons (+ i0 k) (+ j0 k)))
-                  (%histogram av bv (+ i0 len) ae (+ j0 len) be))))))
+(defun %matching-run (av bv i j as ae bs be)
+  "Extend the matching pair (I,J) in both directions within the two ranges."
+  (let ((x i) (y j))
+    (loop while (and (> x as) (> y bs)
+                     (string= (svref av (1- x)) (svref bv (1- y))))
+          do (decf x) (decf y))
+    (loop while (and (< i ae) (< j be) (string= (svref av i) (svref bv j)))
+          do (incf i) (incf j))
+    (values x y (- i x))))
+
+(defun %histogram-anchor (av bv as ae bs be)
+  "Find the longest run containing a rarest common line. Prefer earlier
+starts in B, then A. Return the two starts and the length."
+  (let ((index (make-hash-table :test #'equal :size (- ae as))))
+    ;; Entries hold (count . positions). A line seen more than 64 times
+    ;; may extend a match, but cannot start one.
+    (loop for i downfrom (1- ae) to as
+          for line = (svref av i)
+          for entry = (or (gethash line index) (setf (gethash line index) (list 0)))
+          when (<= (incf (car entry)) 64) do (push i (cdr entry)))
+    (let ((rare (loop for j from bs below be
+                      for entry = (gethash (svref bv j) index)
+                      when entry minimize (car entry))))
+      (unless (and rare (<= rare 64))
+        (return-from %histogram-anchor nil))
+      (let ((ends (make-array (+ (- ae as) (- be bs)) :initial-element bs))
+            (best-i as) (best-j bs) (best-length 0))
+        (flet ((consider (i j)
+                 ;; One slot per diagonal I-J. Skip pairs in a run we already extended.
+                 (let ((diagonal (+ (- i j) (- be as 1))))
+                   (when (>= j (svref ends diagonal))
+                     (multiple-value-bind (x y len) (%matching-run av bv i j as ae bs be)
+                       (setf (svref ends diagonal) (+ y len))
+                       (when (or (> len best-length)
+                                 (and (= len best-length)
+                                      (or (< y best-j) (and (= y best-j) (< x best-i)))))
+                         (setf best-i x best-j y best-length len)))))))
+          (loop for j from bs below be
+                for entry = (gethash (svref bv j) index)
+                when (eql rare (car entry))
+                  do (dolist (i (cdr entry)) (consider i j))))
+        (values best-i best-j best-length)))))
+
+(defun %histogram (av bv as ae bs be &optional (depth 32))
+  "Split around rare common runs. Bound both recursive depth and the
+number of times a skewed split can make us index the same lines."
+  (unless (or (= as ae) (= bs be))
+    (multiple-value-bind (i j len)
+        (when (plusp depth) (%histogram-anchor av bv as ae bs be))
+      (if i
+          (nconc (%histogram av bv as i bs j (1- depth))
+                 (loop for k below len collect (cons (+ i k) (+ j k)))
+                 (%histogram av bv (+ i len) ae (+ j len) be (1- depth)))
+          (%myers av bv as ae bs be)))))
 
 (defun %matches (algorithm av bv)
   (ecase algorithm
