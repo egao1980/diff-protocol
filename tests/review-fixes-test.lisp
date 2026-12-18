@@ -180,16 +180,60 @@
           (with-output-to-string (s)
             (dotimes (i n) (format s (if (oddp i) "x~D~%" "~D~%") i)))))
 
-(deftest text-apply-linear
-  (flet ((cost (n)
-           (multiple-value-bind (a b) (alternating n)
-             (let ((d (d:compute-diff *text* a b)))
-               (ok (equal b (d:apply-diff a d)))
-               (consed (d:apply-diff a d))))))
-    (let ((small (cost 8000))
-          (big (cost 16000)))
+(defun check-linear-apply (n make-case)
+  "MAKE-CASE returns the input, diff and expected output. Measure only APPLY-DIFF."
+  (flet ((cost (size)
+           (multiple-value-bind (input diff expected) (funcall make-case size)
+             (let* ((result nil)
+                    (bytes (consed (setf result (d:apply-diff input diff)))))
+               (ok (d:state-equal (d:diff-engine diff) expected result))
+               bytes))))
+    #+sbcl
+    (let ((small (cost n))
+          (big (cost (* 2 n))))
       (ok (< big (* 3 small))
-          (format nil "2x hunks cost ~,1Fx (linear: about 2)" (/ big (max small 1)))))))
+          (format nil "2x input costs ~,1Fx in allocation" (/ big (max small 1)))))
+    #-sbcl (cost (* 2 n))))
+
+(deftest text-apply-linear
+  (check-linear-apply
+   8000 (lambda (lines)
+          (multiple-value-bind (a b) (alternating lines)
+            (values a (d:compute-diff *text* a b) b)))))
+
+(deftest tree-apply-many-hunks
+  (flet ((file (text) (tr (list (list "f" text))))
+         (patch (lines)
+           (with-output-to-string (out)
+             (format out "--- a/f~%+++ b/f~%")
+             (loop for i from 1 below lines by 2
+                   for line = (1+ i)
+                   do (format out "@@ -~D +~D @@~%-~D~%+x~D~%" line line i i)))))
+    (check-linear-apply
+     20000 (lambda (lines)
+             (multiple-value-bind (a b) (alternating lines)
+               (let ((diff (d:parse-diff :unified (patch lines))))
+                 (ok (= (length (d:diff-changes diff)) (/ lines 2)))
+                 (values (file a) diff (file b))))))))
+
+(deftest tree-apply-restarts-between-hunks
+  (flet ((files (first middle last)
+           (tr (list (list "src/f" (nl first "2" middle "4" last))))))
+    (let* ((diff (d:compute-diff *tree* (files "1" "3" "5") (files "a" "b" "c")))
+           (other (files "1" "X" "5")))
+      (multiple-value-bind (out skipped)
+          (handler-bind ((d:apply-conflict #'d:skip-change))
+            (d:apply-diff other diff))
+        (ok (tr= (files "a" "X" "c") out))
+        (ok (equal '(("src" "f" 2)) (mapcar #'d:change-path skipped))))
+      (ok (tr= (files "a" "B" "c")
+               (handler-bind ((d:apply-conflict (lambda (c) (use-value (nl "B") c))))
+                 (d:apply-diff other diff))))
+      (multiple-value-bind (out status)
+          (handler-bind ((d:apply-conflict (lambda (c) (declare (ignore c)) (abort))))
+            (d:apply-diff other diff))
+        (ok (eq out other))
+        (ok (eq status :aborted))))))
 
 (deftest text-apply-many-lines
   (let* ((a (numbered "" 100000))

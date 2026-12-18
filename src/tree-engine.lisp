@@ -240,6 +240,53 @@ the types differ or the type has no leaf engine (the whole node changes)."
 
 ;;; Apply
 
+(defun %apply-leaf (leaf content c names d)
+  ;; Keep the original file path on the condition seen by the restart handler.
+  (handler-case (apply-change leaf content (%unnest c (length names)) d)
+    (apply-conflict (x)
+      (error 'apply-conflict :reason (apply-conflict-reason x)
+                             :actual (apply-conflict-actual x) :change c :diff d))))
+
+(defstruct (%tree-work (:constructor %tree-work (root &optional names leaf content)))
+  "A tree plus one file's pending hunks in the leaf engine's working form."
+  root names leaf content)
+
+(defmethod %apply-begin ((e tree-diff-engine) state)
+  ;; Subclasses with their own APPLY-CHANGE still receive ordinary trees.
+  (if (and (tree-dir-p state) (eq (class-of e) (find-class 'tree-diff-engine)))
+      (%tree-work state)
+      state))
+
+(defmethod %apply-end ((e tree-diff-engine) (work %tree-work))
+  (let ((root (%tree-work-root work))
+        (names (%tree-work-names work)))
+    (if names
+        (let ((file (tree-get root names))
+              (content (%apply-end (%tree-work-leaf work) (%tree-work-content work))))
+          (%tree-put root names (%file-with file :content content)
+                     (lambda (node) (error "Expected a directory, got ~S" node))))
+        root)))
+
+(defmethod apply-change ((e tree-diff-engine) (work %tree-work) (c change) d)
+  ;; Keep input order. Flush before a file operation or a new path.
+  (let* ((names (and (not (typep c 'opaque-change))
+                     (%leaf-change-p c) (not (%mode-change-p c))
+                     (%tree-names (change-path c))))
+         (same-file (and names (equal names (%tree-work-names work))))
+         (root (if same-file (%tree-work-root work) (%apply-end e work)))
+         (file (and names (not same-file) (tree-get root names)))
+         (leaf (cond (same-file (%tree-work-leaf work))
+                     ((tree-file-p file) (%leaf-engine e (tree-file-type file))))))
+    (if leaf
+        (let ((content (if same-file
+                           (%tree-work-content work)
+                           (%apply-begin leaf (tree-file-content file)))))
+          (%tree-work root names leaf (%apply-leaf leaf content c names d)))
+        (%tree-work (apply-change e root c d)))))
+
+(defmethod put-value ((e tree-diff-engine) (work %tree-work) (c change) value d)
+  (%tree-work (put-value e (%apply-end e work) c value d)))
+
 (defmethod apply-change ((e tree-diff-engine) state (c opaque-change) d)
   (declare (ignore state))
   ;; Recoverable through APPLY-DIFF's per-change restarts: USE-VALUE (a file node, put
@@ -275,11 +322,11 @@ the types differ or the type has no leaf engine (the whole node changes)."
         ((null steps)
          (ecase (change-kind c)
            (:add (check-absent state names)
-            (put state names (change-after c)))
+                 (put state names (change-after c)))
            (:remove (check-before (need-file state names))
-            (%tree-delete state names))
+                    (%tree-delete state names))
            (:modify (check-before (need-file state names))
-            (put state names (change-after c)))
+                    (put state names (change-after c)))
            (:move
             (let ((from (change-from c)))
               (let ((node (need-file state from)))
@@ -300,11 +347,7 @@ the types differ or the type has no leaf engine (the whole node changes)."
                 (leaf (%leaf-engine e (tree-file-type node))))
            (unless leaf
              (error 'unsupported-content :engine e :content node :change c :diff d))
-           (let ((content (handler-case
-                              (apply-change leaf (tree-file-content node)
-                                             (%unnest c (length names)) d)
-                            (apply-conflict (x)
-                              (fail (apply-conflict-reason x) (apply-conflict-actual x))))))
+           (let ((content (%apply-leaf leaf (tree-file-content node) c names d)))
              (put state names (%file-with node :content content)))))))))
 
 (defmethod put-value ((e tree-diff-engine) state (c change) value d)
